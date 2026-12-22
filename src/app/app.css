@@ -10,6 +10,34 @@
 .trusted-wizard-modal .pf-v6-c-wizard__main-body {
   padding-top: 24px;
 }
+.trusted-wizard-modal .pf-v6-c-wizard__main-body:has(> .grant-access-empty-content) {
+  display: flex;
+  flex-direction: column;
+}
+.grant-access-empty-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.grant-access-empty-content > .pf-v6-c-empty-state {
+  flex: 1 1 auto;
+}
+.trusted-org-empty-drawer {
+  display: flex;
+  flex-direction: column;
+}
+.trusted-org-empty-drawer > .pf-v6-c-tabs {
+  flex-shrink: 0;
+}
+.trusted-org-empty-drawer > .pf-v6-c-tab-content:not([hidden]),
+.trusted-org-empty-drawer-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.trusted-org-empty-drawer-content > .pf-v6-c-empty-state {
+  flex: 1 1 auto;
+}
 /* Make wizard occupy full modal body width and remove body padding so header spans edge-to-edge */
 .trusted-wizard-modal .pf-v6-c-modal-box__body {
   padding: 0;
@@ -538,4 +566,15 @@ body { margin: 0; }
 
 .third-party-notifiers__review-url {
   overflow-wrap: anywhere;
+}
+.cancel-request-modal-header .pf-v6-c-modal-box__title,
+.cancel-request-modal-header .pf-v6-c-modal-box__title-text {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.request-access-wizard-fields {
+  --pf-v6-c-form__label-required--Color: var(--pf-t--global--color--status--danger--default);
 }

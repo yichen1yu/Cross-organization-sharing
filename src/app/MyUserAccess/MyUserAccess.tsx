@@ -29,6 +29,7 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { FilterIcon } from '@patternfly/react-icons';
 import { Link } from 'react-router-dom';
+import { MyRequests } from './MyRequests';
 
 interface GroupData {
   name: string;
@@ -129,7 +130,7 @@ const MyUserAccess: React.FunctionComponent = () => {
       <PageSection hasBodyWrapper={false}>
         <Title headingLevel="h1" size="2xl">My Access</Title>
         <Content component="p" style={{ marginTop: 4 }}>
-          View your permissions across all groups and workspaces within the Hybrid Cloud Console.
+          View your permissions and access requests across the Hybrid Cloud Console.
         </Content>
       </PageSection>
 
@@ -137,7 +138,7 @@ const MyUserAccess: React.FunctionComponent = () => {
         <Drawer isExpanded={!!selectedGroup} isInline position="right">
           <DrawerContent panelContent={drawerPanelContent}>
             <DrawerContentBody>
-              <Tabs activeKey={activeTab} onSelect={(_e, idx) => setActiveTab(idx as number)}>
+              <Tabs activeKey={activeTab} onSelect={(_e, idx) => { setActiveTab(idx as number); setSelectedGroup(null); }}>
                 <Tab eventKey={0} title={<TabTitleText>My groups</TabTitleText>}>
                   <div style={{ padding: '16px 0' }}>
                     <Flex>
@@ -212,6 +213,9 @@ const MyUserAccess: React.FunctionComponent = () => {
                   <div style={{ padding: '24px 0' }}>
                     <Content component="p">Workspace access information will appear here.</Content>
                   </div>
+                </Tab>
+                <Tab eventKey={2} title={<TabTitleText>My requests</TabTitleText>}>
+                  <MyRequests />
                 </Tab>
               </Tabs>
             </DrawerContentBody>

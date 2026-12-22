@@ -27,6 +27,7 @@ import {
   Tab,
   Tabs,
   TabTitleText,
+  TextArea,
   TextInput,
   Title,
   ToggleGroup,
@@ -47,9 +48,10 @@ import {
 } from '@patternfly/react-core';
 import { Table, Thead, Tbody, Tr, Th, Td, ThProps, TreeRowWrapper, ExpandableRowContent } from '@patternfly/react-table';
 import { EllipsisVIcon, AngleRightIcon, AngleDownIcon } from '@patternfly/react-icons';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useLocale } from '@app/utils/LocaleContext';
 import { allRoles as sharedRoles } from '@app/utils/rolesData';
+import { useSubmitAccessRequest } from '@app/Workspaces/AccessRequestNotifications';
 
 type WorkspaceNode = {
   id: string;
@@ -71,7 +73,9 @@ const allWorkspaces: WorkspaceNode[] = [
 
 const WorkspacesList: React.FunctionComponent = () => {
   const { formatDate } = useLocale();
+  const submitAccessRequest = useSubmitAccessRequest();
   const navigate = useNavigate();
+  const location = useLocation();
   const [topTab, setTopTab] = React.useState<string | number>(0);
   const [searchValue, setSearchValue] = React.useState('');
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set(['uxd', 'ws-default']));
@@ -88,6 +92,7 @@ const WorkspacesList: React.FunctionComponent = () => {
   const [isPermanent, setIsPermanent] = React.useState(false);
   const [startDate, setStartDate] = React.useState('');
   const [endDate, setEndDate] = React.useState('');
+  const [requestDetails, setRequestDetails] = React.useState('');
   const [selectedTrustedOrg, setSelectedTrustedOrg] = React.useState<string | null>(null);
   const [isTrustedOrgDropdownOpen, setIsTrustedOrgDropdownOpen] = React.useState(false);
   const [requestRoleFilter, setRequestRoleFilter] = React.useState('');
@@ -267,6 +272,7 @@ const WorkspacesList: React.FunctionComponent = () => {
     setIsPermanent(false);
     setStartDate('');
     setEndDate('');
+    setRequestDetails('');
     setSelectedTrustedOrg(null);
     setRequestRoleFilter('');
     setSelectedRequestRoles(new Set());
@@ -274,6 +280,30 @@ const WorkspacesList: React.FunctionComponent = () => {
     setSelectedUserGroups(new Set());
     setIsRequestWizardOpen(true);
   };
+
+  React.useEffect(() => {
+    const request = location.state?.resubmitAccessRequest as {
+      organization: string;
+      location: 'within' | 'outside';
+      roles: string[];
+      groups: string[];
+      details?: string;
+      duration?: { permanent: boolean; startDate: string; endDate: string };
+    } | undefined;
+    if (!request) return;
+    setRequestWhere(request.location);
+    setSelectedTrustedOrg(request.location === 'outside' ? request.organization : null);
+    setSelectedRequestRoles(new Set(request.roles));
+    setSelectedUserGroups(new Set(request.groups));
+    setRequestDetails(request.details || '');
+    setIsPermanent(request.duration?.permanent || false);
+    setStartDate(request.duration?.startDate || '');
+    setEndDate(request.duration?.endDate || '');
+    setRequestRoleFilter('');
+    setRequestRolesPage(1);
+    setIsRequestWizardOpen(true);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location, navigate]);
 
   const getChildren = (id: string) => allWorkspaces.filter((w) => w.parentId === id);
   const hasChildren = (id: string) => allWorkspaces.some((w) => w.parentId === id);
@@ -672,8 +702,16 @@ const WorkspacesList: React.FunctionComponent = () => {
             onClose={() => setIsRequestWizardOpen(false)}
             onSave={() => {
               const orgName = requestWhere === 'outside' && selectedTrustedOrg ? selectedTrustedOrg : myOrgName;
+              if (!requestWhere) return;
+              submitAccessRequest({
+                organization: orgName,
+                location: requestWhere,
+                roles: Array.from(selectedRequestRoles),
+                groups: Array.from(selectedUserGroups),
+                details: requestDetails,
+                duration: { permanent: isPermanent, startDate, endDate },
+              });
               setIsRequestWizardOpen(false);
-              addToast(`Your access request has been submitted successfully. Admin from ${orgName} will review the request.`);
             }}
             header={
               <WizardHeader
@@ -689,10 +727,12 @@ const WorkspacesList: React.FunctionComponent = () => {
               name="Where are you requesting access?"
               footer={{ isBackHidden: true, isNextDisabled: requestWhere === null || (requestWhere === 'outside' && !selectedTrustedOrg) || (!isPermanent && (!startDate || !endDate)) }}
             >
-              <div style={{ padding: 16 }}>
-                <Title headingLevel="h3" size="lg">Where are you requesting access?</Title>
+              <div className="request-access-wizard-fields" style={{ padding: 16 }}>
+                <Title headingLevel="h3" size="lg" id="request-where-label">
+                  Where are you requesting access?<span className="pf-v6-c-form__label-required" aria-hidden="true"> *</span>
+                </Title>
                 <p style={{ marginTop: 8 }}>Select where you wish to request access.</p>
-                <div style={{ marginTop: 16 }}>
+                <div role="radiogroup" aria-labelledby="request-where-label" aria-required="true" style={{ marginTop: 16 }}>
                   <Radio
                     id="request-where-within"
                     name="request-where"
@@ -710,8 +750,7 @@ const WorkspacesList: React.FunctionComponent = () => {
                   />
                 </div>
 
-                <div style={{ marginTop: 16 }}>
-                  <Title headingLevel="h4" size="md" style={{ fontWeight: 700 }}>Select a trusted organization</Title>
+                <FormGroup label="Select a trusted organization" role="group" fieldId="request-trusted-organization" style={{ marginTop: 16 }}>
                   <div style={{ marginTop: 8 }}>
                     <Dropdown
                       isOpen={isTrustedOrgDropdownOpen}
@@ -745,13 +784,19 @@ const WorkspacesList: React.FunctionComponent = () => {
                     </Dropdown>
                   </div>
                   <p style={{ marginTop: 8, color: 'var(--pf-v6-global--palette--black-700)' }}>
+                    Required when requesting access outside your organization.{' '}
                     Don&apos;t see the trusted org you need?{' '}
-                    <a href="/organization/trusted-organizations">Check the pending trusted organization connection requests.</a>
+                    <Link to="/organization/trusted-organizations?tab=pending-requests">Check the pending trusted organization connection requests.</Link>
                   </p>
-                </div>
+                </FormGroup>
 
-                <div style={{ marginTop: 24 }}>
-                  <Title headingLevel="h4" size="md" style={{ fontWeight: 700 }}>Access duration</Title>
+                <FormGroup
+                  label={<>Access duration<span className="pf-v6-screen-reader"> required</span></>}
+                  role="group"
+                  fieldId="request-access-duration"
+                  isRequired
+                  style={{ marginTop: 24 }}
+                >
                   <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
                     <FormGroup label="Start date" fieldId="request-start-date">
                       <TextInput
@@ -781,7 +826,14 @@ const WorkspacesList: React.FunctionComponent = () => {
                       onChange={(_e, checked) => setIsPermanent(checked)}
                     />
                   </div>
-                </div>
+                </FormGroup>
+                <FormGroup label="Request details" fieldId="request-details" style={{ marginTop: 24 }}>
+                  <TextArea
+                    id="request-details"
+                    value={requestDetails}
+                    onChange={(_event, value) => setRequestDetails(value)}
+                  />
+                </FormGroup>
               </div>
             </WizardStep>
 
@@ -936,6 +988,12 @@ const WorkspacesList: React.FunctionComponent = () => {
                   <div>{isPermanent ? 'Permanent' : `${startDate} to ${endDate}`}</div>
                   <div style={{ fontWeight: 700 }}>Role(s)</div>
                   <div>{Array.from(selectedRequestRoles).join(', ')}</div>
+                  {requestDetails.trim() && (
+                    <>
+                      <div style={{ fontWeight: 700 }}>Request details</div>
+                      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{requestDetails}</div>
+                    </>
+                  )}
                   {requestWhere === 'outside' && selectedUserGroups.size > 0 && (
                     <>
                       <div style={{ fontWeight: 700 }}>User group(s)</div>

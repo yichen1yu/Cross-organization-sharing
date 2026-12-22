@@ -17,6 +17,8 @@ import {
   ToolbarContent,
   ToolbarGroup,
   ToolbarItem,
+  ToggleGroup,
+  ToggleGroupItem,
   SearchInput,
   Dropdown,
   DropdownItem,
@@ -24,6 +26,9 @@ import {
   MenuToggle,
   Checkbox,
   Modal,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
   Radio,
   TextInput,
   Pagination,
@@ -33,16 +38,20 @@ import {
   DrawerPanelContent,
   DrawerHead,
   DrawerActions,
-  DrawerCloseButton
+  DrawerCloseButton,
+  EmptyState,
+  EmptyStateVariant,
+  EmptyStateBody
 } from '@patternfly/react-core';
 import { AlertGroup, Alert, AlertActionCloseButton, Popover } from '@patternfly/react-core';
  
 import { Wizard, WizardStep, WizardHeader } from '@patternfly/react-core';
-import { EllipsisVIcon, ExternalLinkAltIcon, FilterIcon, SyncAltIcon } from '@patternfly/react-icons';
+import { EllipsisVIcon, ExternalLinkAltIcon, FilterIcon, SyncAltIcon, CubesIcon } from '@patternfly/react-icons';
 import { Table, Thead, Tbody, Tr, Th, Td } from '@patternfly/react-table';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { getGroups, getGroupsVersion, getGroupMembers } from '@app/utils/groupsStore';
 import { allRoles as sharedRoles } from '@app/utils/rolesData';
+import { getPartnerSharedGroups, getTrustedConnections } from '@app/utils/trustedOrganizationsStore';
 
 type WorkspaceMeta = {
   name: string;
@@ -233,6 +242,28 @@ const Workspaces: React.FunctionComponent = () => {
   const [isDetailsPanelOpen, setIsDetailsPanelOpen] = React.useState(false);
   const [detailsPanelRow, setDetailsPanelRow] = React.useState<GrantedRow | null>(null);
   const [detailsPanelTab, setDetailsPanelTab] = React.useState<string | number>(0);
+  const [openAssignmentMenu, setOpenAssignmentMenu] = React.useState<number | null>(null);
+  const [assignmentToEdit, setAssignmentToEdit] = React.useState<GrantedRow | null>(null);
+  const [assignmentToRemove, setAssignmentToRemove] = React.useState<GrantedRow | null>(null);
+  const [editedAssignmentRoles, setEditedAssignmentRoles] = React.useState<Set<string>>(new Set());
+  const [editRoleFilter, setEditRoleFilter] = React.useState('');
+  const [showSelectedEditRoles, setShowSelectedEditRoles] = React.useState(false);
+  const [editRolesPage, setEditRolesPage] = React.useState(1);
+  const [editRolesPerPage, setEditRolesPerPage] = React.useState(10);
+  const editRoleOptions = React.useMemo(() => {
+    const knownNames = new Set(sharedRoles.map(role => role.name));
+    const missingRoles = (assignmentToEdit?.rolesList || [])
+      .filter(name => !knownNames.has(name))
+      .map(name => ({ id: name, name, description: '—', permissions: null, permissionDetails: [] }));
+    return [...sharedRoles, ...missingRoles];
+  }, [assignmentToEdit]);
+  const editFilteredRoles = React.useMemo(() => {
+    const term = editRoleFilter.trim().toLowerCase();
+    return editRoleOptions.filter(role => role.name.toLowerCase().includes(term) && (!showSelectedEditRoles || editedAssignmentRoles.has(role.name)));
+  }, [editRoleOptions, editRoleFilter, showSelectedEditRoles, editedAssignmentRoles]);
+  const currentEditRolesPage = Math.min(editRolesPage, Math.max(1, Math.ceil(editFilteredRoles.length / editRolesPerPage)));
+  const editRolePageRows = editFilteredRoles.slice((currentEditRolesPage - 1) * editRolesPerPage, currentEditRolesPage * editRolesPerPage);
+  const editSelectedOnPage = editRolePageRows.filter(role => editedAssignmentRoles.has(role.name)).length;
   const openDetails = (row: GrantedRow) => {
     setDetailsPanelRow(row);
     setDetailsPanelTab(0);
@@ -241,15 +272,8 @@ const Workspaces: React.FunctionComponent = () => {
   const closeDetails = () => {
     setIsDetailsPanelOpen(false);
   };
-  const trustedOrgNames = ['Acme Corp', 'Globell', 'Initech', 'Umbrella', 'Soylent'];
-  // Wizard step 2 selection (user groups table) — varies by selected trusted org
-  const wizardGroupsByOrg: Record<string, { names: string[]; members: number[] }> = {
-    'Globell': { names: ['Engineering leads', 'Product managers', 'Design ops', 'QA engineers', 'DevOps'], members: [8, 4, 3, 6, 5] },
-    'Acme Corp': { names: ['Sales ops', 'Account managers', 'Support team', 'Logistics', 'Billing admins'], members: [6, 4, 8, 3, 2] },
-    'Initech': { names: ['Platform team', 'Security ops', 'Data analysts', 'SRE team'], members: [6, 3, 9, 4] },
-    'Umbrella': { names: ['Research leads', 'Lab techs', 'Field agents', 'Compliance'], members: [4, 8, 5, 2] },
-    'Soylent': { names: ['Operations', 'Supply chain', 'Marketing', 'Customer success', 'Finance'], members: [7, 3, 5, 4, 2] },
-  };
+  const activeTrustedConnections = getTrustedConnections().filter(connection => connection.status === 'Connected');
+  const trustedOrgNames = activeTrustedConnections.map(connection => connection.organizationName);
   const _storeVersion = getGroupsVersion();
   const _storeGroups = getGroups();
   const defaultGroups = {
@@ -259,11 +283,15 @@ const Workspaces: React.FunctionComponent = () => {
   const groupDescriptions: Record<string, string> = Object.fromEntries(
     _storeGroups.map(g => [g.name, g.description])
   );
-  const currentOrgGroups = wizardGroupsByOrg[selectedTrustedOrg || ''] || defaultGroups;
+  const selectedConnection = activeTrustedConnections.find(connection => connection.organizationName === selectedTrustedOrg);
+  const partnerGroups = selectedConnection ? getPartnerSharedGroups(selectedConnection.orgId) : [];
+  const currentOrgGroups = grantWhere === 'outside'
+    ? { names: partnerGroups.map(group => group.name), members: partnerGroups.map(group => group.members) }
+    : defaultGroups;
   const wizardUserGroups = currentOrgGroups.names;
   const wizardMembers = currentOrgGroups.members;
   const [selectedWizardGroups, setSelectedWizardGroups] = React.useState<Set<number>>(new Set());
-  const wizardAllSelected = selectedWizardGroups.size === wizardUserGroups.length;
+  const wizardAllSelected = wizardUserGroups.length > 0 && selectedWizardGroups.size === wizardUserGroups.length;
   const wizardSomeSelected = selectedWizardGroups.size > 0 && selectedWizardGroups.size < wizardUserGroups.length;
   const onWizardSelectAll = (checked: boolean) => {
     if (checked) setSelectedWizardGroups(new Set(wizardUserGroups.map((_, idx) => idx)));
@@ -324,6 +352,154 @@ const Workspaces: React.FunctionComponent = () => {
           </Alert>
         ))}
       </AlertGroup>
+      {assignmentToEdit && (
+        <Modal isOpen onClose={() => setAssignmentToEdit(null)} variant="large" aria-label="Edit access wizard" className="trusted-wizard-modal">
+          <Wizard
+            onClose={() => setAssignmentToEdit(null)}
+            onSave={() => {
+              const updated = { ...assignmentToEdit, rolesList: Array.from(editedAssignmentRoles), roles: editedAssignmentRoles.size, lastModified: 'Just now' };
+              setGrantedRows(previous => previous.map(row => row === assignmentToEdit ? updated : row));
+              if (detailsPanelRow === assignmentToEdit) setDetailsPanelRow(updated);
+              setAssignmentToEdit(null);
+              addToast(`Access for ${assignmentToEdit.groupName} was updated.`);
+            }}
+            header={
+              <WizardHeader
+                title={`Edit access for ${assignmentToEdit.groupName}`}
+                description="Review and update access."
+                onClose={() => setAssignmentToEdit(null)}
+              />
+            }
+            startIndex={1}
+          >
+          <WizardStep id="edit-access-roles" name="Select role(s)" footer={{ isBackHidden: true, isNextDisabled: editedAssignmentRoles.size === 0 }}>
+            <div style={{ padding: 16 }}>
+            <Title headingLevel="h3" size="lg">Select role(s)</Title>
+            <p style={{ marginTop: 8 }}>Select one or more roles to link to this group.</p>
+            <Toolbar>
+              <ToolbarContent>
+                <ToolbarItem>
+                  <SearchInput
+                    aria-label="Filter roles by name"
+                    placeholder="Filter by role name"
+                    value={editRoleFilter}
+                    onChange={(_event, value) => { setEditRoleFilter(value); setEditRolesPage(1); }}
+                    onClear={() => { setEditRoleFilter(''); setEditRolesPage(1); }}
+                  />
+                </ToolbarItem>
+                <ToolbarItem>
+                  <ToggleGroup aria-label="Filter roles by selection">
+                    <ToggleGroupItem text="All" isSelected={!showSelectedEditRoles} onChange={() => { setShowSelectedEditRoles(false); setEditRolesPage(1); }} />
+                    <ToggleGroupItem text="Selected" isSelected={showSelectedEditRoles} onChange={() => { setShowSelectedEditRoles(true); setEditRolesPage(1); }} />
+                  </ToggleGroup>
+                </ToolbarItem>
+                <ToolbarItem variant="pagination" align={{ default: 'alignEnd' }}>
+                  <Pagination
+                    itemCount={editFilteredRoles.length}
+                    page={currentEditRolesPage}
+                    perPage={editRolesPerPage}
+                    onSetPage={(_event, page) => setEditRolesPage(page)}
+                    onPerPageSelect={(_event, perPage) => { setEditRolesPerPage(perPage); setEditRolesPage(1); }}
+                    isCompact
+                  />
+                </ToolbarItem>
+              </ToolbarContent>
+            </Toolbar>
+            <Table aria-label="Roles available for access" variant="compact" style={{ tableLayout: 'fixed' }}>
+              <Thead>
+                <Tr>
+                  <Th width={10}>
+                    <Checkbox
+                      id="edit-select-page-roles"
+                      aria-label="Select all roles on this page"
+                      isChecked={editSelectedOnPage === 0 ? false : editSelectedOnPage === editRolePageRows.length ? true : null}
+                      isDisabled={editRolePageRows.length === 0}
+                      onChange={(_event, checked) => setEditedAssignmentRoles(previous => {
+                        const next = new Set(previous);
+                        editRolePageRows.forEach(role => { if (checked) next.add(role.name); else next.delete(role.name); });
+                        return next;
+                      })}
+                    />
+                  </Th>
+                  <Th width={25}>Name</Th>
+                  <Th width={50}>Description</Th>
+                  <Th width={15}>Permissions</Th>
+                </Tr>
+              </Thead>
+              <Tbody>
+                {editRolePageRows.map((role, index) => (
+                  <Tr key={role.id}>
+                    <Td>
+                      <Checkbox
+                        id={`edit-role-${index}`}
+                        aria-label={`Select ${role.name}`}
+                        isChecked={editedAssignmentRoles.has(role.name)}
+                        onChange={(_event, checked) => setEditedAssignmentRoles(previous => {
+                          const next = new Set(previous);
+                          if (checked) next.add(role.name); else next.delete(role.name);
+                          return next;
+                        })}
+                      />
+                    </Td>
+                    <Td dataLabel="Name">{role.name}</Td>
+                    <Td dataLabel="Description">{role.description}</Td>
+                    <Td dataLabel="Permissions">
+                      {role.permissions === null ? '—' : (
+                        <Popover
+                          headerContent={`Permissions for ${role.name}`}
+                          bodyContent={<div>{role.permissionDetails.map((permission, i) => (
+                            <div key={i}>{permission.application}:{permission.resourceType}:{permission.operation}</div>
+                          ))}</div>}
+                        >
+                          <Button variant="link" isInline>{role.permissions}</Button>
+                        </Popover>
+                      )}
+                    </Td>
+                  </Tr>
+                ))}
+                {editRolePageRows.length === 0 && (
+                  <Tr><Td colSpan={4}>{showSelectedEditRoles && !editRoleFilter.trim() ? 'No roles selected.' : 'No roles match your search.'}</Td></Tr>
+                )}
+              </Tbody>
+            </Table>
+            </div>
+          </WizardStep>
+          <WizardStep id="edit-access-review" name="Review" isDisabled={editedAssignmentRoles.size === 0} footer={{ nextButtonText: 'Submit' }}>
+            <div style={{ padding: 16 }}>
+              <Title headingLevel="h3" size="lg">Review</Title>
+              <p style={{ marginTop: 8 }}>Review the access changes before submitting.</p>
+              <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', rowGap: 12, marginTop: 16 }}>
+                <div style={{ fontWeight: 700 }}>Organization</div>
+                <div>{assignmentToEdit.orgName || myOrgName}</div>
+                <div style={{ fontWeight: 700 }}>Workspace</div>
+                <div>{wsMeta.name}</div>
+                <div style={{ fontWeight: 700 }}>Group</div>
+                <div>{assignmentToEdit.groupName}</div>
+                <div style={{ fontWeight: 700 }}>Role(s)</div>
+                <div>{Array.from(editedAssignmentRoles).join(', ')}</div>
+              </div>
+            </div>
+          </WizardStep>
+          </Wizard>
+        </Modal>
+      )}
+      {assignmentToRemove && (
+        <Modal isOpen onClose={() => setAssignmentToRemove(null)} variant="small" aria-label="Remove access confirmation">
+          <ModalHeader title={`Remove access for ${assignmentToRemove.groupName}?`} />
+          <ModalBody>
+            Once the access is removed, each principal in {assignmentToRemove.groupName} will lose the access this assignment grants to {wsMeta.name}&apos;s resources.
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="danger" onClick={() => {
+              setGrantedRows(previous => previous.filter(row => row !== assignmentToRemove));
+              if (detailsPanelRow === assignmentToRemove) closeDetails();
+              setAssignmentToRemove(null);
+              addToast(`Access for ${assignmentToRemove.groupName} was removed.`);
+            }}>Remove access</Button>
+            <Button variant="link" onClick={() => setAssignmentToRemove(null)}>Cancel</Button>
+          </ModalFooter>
+        </Modal>
+      )}
       <PageSection hasBodyWrapper={false}>
         <Breadcrumb>
           <BreadcrumbItem>Identity & Access Management</BreadcrumbItem>
@@ -342,7 +518,7 @@ const Workspaces: React.FunctionComponent = () => {
               const storeGroupsList = getGroups();
               const newRows: GrantedRow[] = Array.from(selectedWizardGroups).map(idx => {
                 const groupName = wizardUserGroups[idx];
-                const storeGroup = storeGroupsList.find(g => g.name === groupName);
+                const storeGroup = grantWhere === 'within' ? storeGroupsList.find(g => g.name === groupName) : undefined;
                 let users: UserEntry[] = [];
                 if (storeGroup) {
                   const members = getGroupMembers(storeGroup.id);
@@ -394,14 +570,14 @@ const Workspaces: React.FunctionComponent = () => {
                     id="grant-where-within"
                     name="grant-where"
                     isChecked={grantWhere === 'within'}
-                    onChange={() => setGrantWhere('within')}
+                    onChange={() => { setGrantWhere('within'); setSelectedWizardGroups(new Set()); }}
                     label={`Within ${myOrgName} organization`}
                   />
                   <Radio
                     id="grant-where-outside"
                     name="grant-where"
                     isChecked={grantWhere === 'outside'}
-                    onChange={() => setGrantWhere('outside')}
+                    onChange={() => { setGrantWhere('outside'); setSelectedWizardGroups(new Set()); }}
                     label={`Outside of this organization`}
                     style={{ marginTop: 0 }}
                   />
@@ -442,17 +618,29 @@ const Workspaces: React.FunctionComponent = () => {
                   </div>
                   <p style={{ marginTop: 8, color: 'var(--pf-v6-global--palette--black-700)' }}>
                     Don’t see the trusted org you need? 
-                    <a href="/organization/trusted-organizations">Check the pending trusted organization connection requests.</a>
+                    <Link to="/organization/trusted-organizations?tab=pending-requests">Check the pending trusted organization connection requests.</Link>
                   </p>
                 </div>
             </div>
             </WizardStep>
             <WizardStep id="grant-step-2" name="Select user group(s)" isDisabled={grantWhere === null || (grantWhere === 'outside' && !selectedTrustedOrg)} footer={{ isNextDisabled: selectedWizardGroups.size === 0 }}>
-              <div style={{ padding: 16 }}>
+              <div className={grantWhere === 'outside' && wizardUserGroups.length === 0 ? 'grant-access-empty-content' : undefined} style={{ padding: 16 }}>
                 <Title headingLevel="h3" size="lg">Select user group(s) you want to grant access to</Title>
+                {grantWhere === 'outside' && wizardUserGroups.length === 0 ? (
+                  <EmptyState variant={EmptyStateVariant.sm} headingLevel="h4" icon={CubesIcon} titleText="No shared user groups">
+                    <EmptyStateBody>
+                      {selectedTrustedOrg} has not shared any user groups with your organization. Ask an administrator at {selectedTrustedOrg} to share a user group before granting access.
+                    </EmptyStateBody>
+                  </EmptyState>
+                ) : (
+                  <>
                 <p style={{ marginTop: 8 }}>
-                  Select the user group(s) you wish to grant access to. If you don’t see the group you wish to select, you must create a new group in
-                  {' '}<a href="#">User and user groups</a>{' '}<ExternalLinkAltIcon style={{ verticalAlign: 'middle' }} />
+                  {grantWhere === 'outside' ? (
+                    `Select the user groups shared by ${selectedTrustedOrg} that you want to grant access to.`
+                  ) : (
+                    <>Select the user group(s) you wish to grant access to. If you don’t see the group you wish to select, you must create a new group in
+                      {' '}<a href="#">User and user groups</a>{' '}<ExternalLinkAltIcon style={{ verticalAlign: 'middle' }} /></>
+                  )}
                 </p>
                 <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
                   <Dropdown
@@ -469,7 +657,7 @@ const Workspaces: React.FunctionComponent = () => {
                     </DropdownList>
                   </Dropdown>
                   <SearchInput aria-label="Filter by User group name" placeholder="Filter by User group name" value={''} onChange={() => {}} onClear={() => {}} />
-                  <Button variant="primary" icon={<ExternalLinkAltIcon />} iconPosition="end">Add group</Button>
+                  {grantWhere !== 'outside' && <Button variant="primary" icon={<ExternalLinkAltIcon />} iconPosition="end">Add group</Button>}
                   <Button variant="plain" aria-label="refresh"><SyncAltIcon /></Button>
                 </div>
                 <div style={{ marginTop: 12 }}>
@@ -506,6 +694,8 @@ const Workspaces: React.FunctionComponent = () => {
                     </Tbody>
                   </Table>
                 </div>
+                  </>
+                )}
               </div>
             </WizardStep>
             <WizardStep id="grant-step-3" name="Select role(s)" isDisabled={grantWhere === null || (grantWhere === 'outside' && !selectedTrustedOrg) || selectedWizardGroups.size === 0} footer={{ isNextDisabled: selectedRoles.size === 0 }}>
@@ -798,14 +988,16 @@ const Workspaces: React.FunctionComponent = () => {
                     </Toolbar>
                   </PageSection>
                   <PageSection style={{ paddingTop: 0 }}>
-                    <Table aria-label="Role assignment groups table">
+                    <div style={{ overflowX: 'auto' }}>
+                    <Table aria-label="Role assignment groups table" style={{ minWidth: 900, tableLayout: 'fixed' }}>
                       <Thead>
                         <Tr>
                           <Th width={25} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 0 }}>User group name</Th>
-                          <Th width={30}>Description</Th>
-                          <Th width={10} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 2 }}>Users</Th>
-                          <Th width={10} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 3 }}>Roles</Th>
-                          <Th width={25} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 4 }}>Last modified</Th>
+                          <Th width={25}>Description</Th>
+                          <Th width={15} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 2 }}>Users</Th>
+                          <Th width={15} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 3 }}>Roles</Th>
+                          <Th width={20} sort={{ sortBy: { index: 0, direction: 'asc' }, onSort: () => {}, columnIndex: 4 }}>Last modified</Th>
+                          <Th aria-label="Row actions" style={{ width: 56 }}><span className="pf-v6-screen-reader">Row actions</span></Th>
                         </Tr>
                       </Thead>
                       <Tbody>
@@ -823,10 +1015,38 @@ const Workspaces: React.FunctionComponent = () => {
                             <Td dataLabel="Users">{row.users}</Td>
                             <Td dataLabel="Roles">{row.roles}</Td>
                             <Td dataLabel="Last modified">{row.lastModified}</Td>
+                            <Td isActionCell onClick={(event) => event.stopPropagation()}>
+                              <Dropdown
+                                isOpen={openAssignmentMenu === idx}
+                                onOpenChange={(isOpen) => { if (!isOpen) setOpenAssignmentMenu(null); }}
+                                toggle={(toggleRef) => (
+                                  <MenuToggle
+                                    ref={toggleRef}
+                                    aria-label={`Row actions for ${row.groupName}`}
+                                    variant="plain"
+                                    isExpanded={openAssignmentMenu === idx}
+                                    onClick={() => setOpenAssignmentMenu(openAssignmentMenu === idx ? null : idx)}
+                                  >
+                                    <EllipsisVIcon />
+                                  </MenuToggle>
+                                )}
+                                popperProps={{ position: 'right', appendTo: () => document.body }}
+                              >
+                                <DropdownList>
+                                  <DropdownItem onClick={(event) => { event.stopPropagation(); setOpenAssignmentMenu(null); setAssignmentToEdit(row); setEditedAssignmentRoles(new Set(row.rolesList)); setEditRoleFilter(''); setShowSelectedEditRoles(false); setEditRolesPage(1); setEditRolesPerPage(10); }}>
+                                    Edit access
+                                  </DropdownItem>
+                                  <DropdownItem onClick={(event) => { event.stopPropagation(); setOpenAssignmentMenu(null); setAssignmentToRemove(row); }}>
+                                    Remove access
+                                  </DropdownItem>
+                                </DropdownList>
+                              </Dropdown>
+                            </Td>
                           </Tr>
                         ))}
                       </Tbody>
                     </Table>
+                    </div>
                   </PageSection>
                    </DrawerContentBody>
                   </DrawerContent>
@@ -878,7 +1098,8 @@ const Workspaces: React.FunctionComponent = () => {
                     </Toolbar>
                   </PageSection>
                   <PageSection style={{ paddingTop: 0 }}>
-                    <Table aria-label="Parent role assignment groups table">
+                    <div style={{ overflowX: 'auto' }}>
+                    <Table aria-label="Parent role assignment groups table" style={{ minWidth: 1000 }}>
                       <Thead>
                         <Tr>
                           <Th aria-label="Row select" />
@@ -887,7 +1108,7 @@ const Workspaces: React.FunctionComponent = () => {
                           <Th width={10}>Users</Th>
                           <Th width={10}>Roles</Th>
                           <Th width={20}>Last modified</Th>
-                          <Th aria-label="Row actions"></Th>
+                          <Th aria-label="Row actions" />
                         </Tr>
                       </Thead>
                       <Tbody>
@@ -930,6 +1151,7 @@ const Workspaces: React.FunctionComponent = () => {
                         ))}
                       </Tbody>
                     </Table>
+                    </div>
                   </PageSection>
                 </Tab>
               </Tabs>

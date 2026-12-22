@@ -9,6 +9,7 @@ import {
   Tabs,
   Tab,
   TabTitleText,
+  TextArea,
   Toolbar,
   ToolbarContent,
   ToolbarItem,
@@ -29,19 +30,54 @@ import {
   Checkbox,
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { TreeView } from '@patternfly/react-core';
-import { EllipsisVIcon, FilterIcon, CheckCircleIcon, ExclamationCircleIcon, SyncAltIcon, ExclamationTriangleIcon, ArrowRightIcon, ArrowLeftIcon, HistoryIcon } from '@patternfly/react-icons';
-import { Wizard, WizardStep, WizardHeader, Modal, ModalHeader, ModalBody, ModalFooter, Radio, TextInput, AlertGroup, Alert, AlertActionCloseButton, Form, FormGroup, FormGroupLabelHelp, Popover, HelperText, HelperTextItem, EmptyState, EmptyStateBody, EmptyStateFooter, EmptyStateActions, ToggleGroup, ToggleGroupItem, ExpandableSection } from '@patternfly/react-core';
+import { EllipsisVIcon, FilterIcon, CheckCircleIcon, ExclamationCircleIcon, SyncAltIcon, ExclamationTriangleIcon, ArrowRightIcon, ArrowLeftIcon, HistoryIcon, CubesIcon } from '@patternfly/react-icons';
+import { Wizard, WizardStep, WizardHeader, Modal, ModalHeader, ModalBody, ModalFooter, Radio, TextInput, AlertGroup, Alert, AlertActionCloseButton, Form, FormGroup, FormGroupLabelHelp, Popover, HelperText, HelperTextItem, EmptyState, EmptyStateVariant, EmptyStateBody, EmptyStateFooter, EmptyStateActions, ToggleGroup, ToggleGroupItem, ExpandableSection } from '@patternfly/react-core';
 import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
 import { useAccessRequest } from '@app/AppLayout/AppLayout';
 import { useLocale } from '@app/utils/LocaleContext';
+import { getTrustedConnections, updateTrustedConnections, getPartnerSharedGroups, getOwnSharedGroups, setOwnSharedGroups, PartnerGroup, TrustedConnection } from '@app/utils/trustedOrganizationsStore';
+
+const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const REMINDER_STORAGE_KEY = 'trusted-org-reminder-times';
+
+const RevokeImpactSection: React.FunctionComponent<{ title: string; rows: string[]; paginationId: string }> = ({ title, rows, paginationId }) => {
+  const [page, setPage] = React.useState(1);
+  const [perPage, setPerPage] = React.useState(5);
+  const workspaces = Array.from(new Set(rows));
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(workspaces.length / perPage)));
+  const pageRows = workspaces.slice((currentPage - 1) * perPage, currentPage * perPage);
+
+  return (
+    <ExpandableSection toggleText={`${title} (${workspaces.length})`} isIndented>
+      {workspaces.length > 0 ? (
+        <>
+          <ul aria-label={title} style={{ listStyle: 'none', padding: 0, margin: '8px 0' }}>
+            {pageRows.map(workspace => <li key={workspace} style={{ padding: '8px 0' }}>{workspace}</li>)}
+          </ul>
+          {workspaces.length > 5 && <Pagination widgetId={paginationId} isCompact itemCount={workspaces.length} page={currentPage} perPage={perPage}
+            onSetPage={(_event, nextPage) => setPage(nextPage)}
+            onPerPageSelect={(_event, nextPerPage) => { setPerPage(nextPerPage); setPage(1); }} />}
+        </>
+      ) : <p style={{ margin: '8px 0' }}>No workspace access is affected in this direction.</p>}
+    </ExpandableSection>
+  );
+};
+
+// Example workspace impact for reviewing the confirmation design.
+function exampleRevokeImpact(workspaces: string[], groups: { id: string }[]): string[] {
+  return groups.length > 0 ? workspaces : [];
+}
 
 const TrustedOrganizations: React.FunctionComponent = () => {
   const { formatDate } = useLocale();
   const location = useLocation();
+  const navigate = useNavigate();
   const { isAccessRequestHandled, setAccessRequestHandled } = useAccessRequest();
-  const [activeTabKey, setActiveTabKey] = React.useState<string | number>(0);
+  const [activeTabKey, setActiveTabKey] = React.useState<string | number>(
+    new URLSearchParams(location.search).get('tab') === 'pending-requests' ? 1 : 0
+  );
 
   React.useEffect(() => {
     if (isAccessRequestHandled) {
@@ -55,12 +91,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
 
   // ── Types ──────────────────────────────────────────────────────────────
 
-  type Connection = {
-    organizationName: string;
-    orgId: string;
-    status: 'Connected' | 'Revoked' | 'Rejected';
-    connectedDate: string;
-  };
+  type Connection = TrustedConnection;
 
   type PendingRequest = {
     organizationName: string;
@@ -79,6 +110,8 @@ const TrustedOrganizations: React.FunctionComponent = () => {
     description: string;
     performedBy: string;
   };
+
+  const [requestToCancel, setRequestToCancel] = React.useState<PendingRequest | null>(null);
 
   // ── Shared UI state ────────────────────────────────────────────────────
 
@@ -100,6 +133,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
   const [pendingWizardComplete, setPendingWizardComplete] = React.useState(false);
   const [pendingWizardRequest, setPendingWizardRequest] = React.useState<PendingRequest | null>(null);
   const [acceptChoice, setAcceptChoice] = React.useState<'accept' | 'reject' | null>(null);
+  const [trustRejectionReason, setTrustRejectionReason] = React.useState('');
   const [verifyEmail, setVerifyEmail] = React.useState<string>('');
   const [configureChoice, setConfigureChoice] = React.useState<'yes' | 'no' | null>(null);
 
@@ -107,6 +141,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
   const [isAccessReviewWizardOpen, setIsAccessReviewWizardOpen] = React.useState(false);
   const [accessReviewRequest, setAccessReviewRequest] = React.useState<PendingRequest | null>(null);
   const [accessReviewAcceptChoice, setAccessReviewAcceptChoice] = React.useState<'approve' | 'deny' | null>(null);
+  const [accessReviewRejectionReason, setAccessReviewRejectionReason] = React.useState('');
   const [accessReviewVerifyEmail, setAccessReviewVerifyEmail] = React.useState('');
   const [accessReviewSelectedWorkspaces, setAccessReviewSelectedWorkspaces] = React.useState<Set<string>>(new Set());
 
@@ -128,6 +163,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
   const openAccessReviewWizard = (req: PendingRequest) => {
     setAccessReviewRequest(req);
     setAccessReviewAcceptChoice(null);
+    setAccessReviewRejectionReason('');
     setAccessReviewVerifyEmail('');
     setAccessReviewSelectedWorkspaces(new Set());
     setIsAccessReviewWizardOpen(true);
@@ -288,38 +324,21 @@ const TrustedOrganizations: React.FunctionComponent = () => {
 
   const onSaveGroups = () => {
     setOriginalSelectedGroups(new Set(selectedGroups));
-    addToast('Sharing settings saved successfully.');
+    if (selectedOrg) setOwnSharedGroups(selectedOrg.orgId, Array.from(selectedGroups));
+    const partnerName = selectedOrg?.organizationName || 'the other organization';
+    addToast(
+      'Sharing settings updated successfully.',
+      <>If you stopped sharing one or more groups, workspace access for those groups from {partnerName} is removed. To restore it, reshare the groups and have {partnerName} grant access again.</>
+    );
   };
 
   // ── Drawer: "User groups they shared with you" (Tab 2) ────────────────
 
-  type ForeignGroupRow = { id: string; name: string; members: number };
+  type ForeignGroupRow = PartnerGroup;
   const [foreignGroups, setForeignGroups] = React.useState<ForeignGroupRow[]>([]);
   const [foreignGroupSearch, setForeignGroupSearch] = React.useState('');
 
-  const generateForeignGroupsForOrg = React.useCallback((orgId: string): ForeignGroupRow[] => {
-    if (orgId === '200045') {
-      return [
-        { id: 'fg-200045-0', name: 'Engineering leads', members: 8 },
-        { id: 'fg-200045-1', name: 'Product managers', members: 4 },
-        { id: 'fg-200045-2', name: 'Design ops', members: 3 },
-        { id: 'fg-200045-3', name: 'QA engineers', members: 6 },
-        { id: 'fg-200045-4', name: 'DevOps', members: 5 },
-      ];
-    }
-    const names = [
-      'Engineering', 'Operations', 'Cloud Services', 'Data Platform',
-      'Security Ops', 'DevOps', 'Analytics', 'Infrastructure',
-    ];
-    let hash = 0;
-    for (let i = 0; i < orgId.length; i++) hash += orgId.charCodeAt(i);
-    const count = 2 + (hash % 4);
-    return Array.from({ length: count }).map((_, idx) => ({
-      id: `fg-${orgId}-${idx}`,
-      name: names[(hash + idx * 2) % names.length],
-      members: 2 + ((hash + idx) % 10),
-    }));
-  }, []);
+  const generateForeignGroupsForOrg = getPartnerSharedGroups;
 
   const foreignGroupsFiltered = React.useMemo(() => {
     const search = foreignGroupSearch.trim().toLowerCase();
@@ -329,16 +348,10 @@ const TrustedOrganizations: React.FunctionComponent = () => {
 
   // ── Connections data ───────────────────────────────────────────────────
 
-  const [connectionsData, setConnectionsData] = React.useState<Connection[]>([
-    { organizationName: 'Acme Corp', orgId: '100001', status: 'Connected', connectedDate: '2025-09-01' },
-    { organizationName: 'Initech', orgId: '300123', status: 'Connected', connectedDate: '2025-09-12' },
-    { organizationName: 'Soylent', orgId: '500567', status: 'Connected', connectedDate: '2025-09-05' },
-    { organizationName: 'Stark Industries', orgId: '600234', status: 'Connected', connectedDate: '2025-08-15' },
-    { organizationName: 'Massive Dynamic', orgId: '700456', status: 'Connected', connectedDate: '2025-07-20' },
-    { organizationName: 'Dunder Mifflin', orgId: '800321', status: 'Connected', connectedDate: '2025-06-10' },
-    { organizationName: 'Umbrella', orgId: '400789', status: 'Revoked', connectedDate: '2025-07-19' },
-    { organizationName: 'Hooli', orgId: '500100', status: 'Rejected', connectedDate: '2025-05-15' },
-  ]);
+  const [connectionsData, setConnectionsDataState] = React.useState<Connection[]>(getTrustedConnections);
+  const setConnectionsData = (updater: Connection[] | ((current: Connection[]) => Connection[])) => {
+    setConnectionsDataState(updateTrustedConnections(updater));
+  };
 
   // ── Pending requests data ──────────────────────────────────────────────
 
@@ -349,6 +362,43 @@ const TrustedOrganizations: React.FunctionComponent = () => {
     { organizationName: 'Pied Piper', orgId: '700891', direction: 'Incoming', requestedDate: '2025-09-10', requester: 'Jordan Lee' },
     { organizationName: 'Vandelay Industries', orgId: '900112', direction: 'Outgoing', requestedDate: '2025-09-08', requester: 'You' },
   ]);
+
+  // The prototype keeps reminder times in this browser, so a refresh does not reset the cooldown.
+  const [reminderTimes, setReminderTimes] = React.useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(REMINDER_STORAGE_KEY) || '{}');
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch {
+      return {};
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(REMINDER_STORAGE_KEY, JSON.stringify(reminderTimes));
+    } catch {
+      // Keep the cooldown active in memory when browser storage is unavailable.
+    }
+    const now = Date.now();
+    const nextExpiry = Object.values(reminderTimes)
+      .filter((time) => typeof time === 'number' && time + REMINDER_COOLDOWN_MS > now)
+      .reduce((earliest, time) => Math.min(earliest, time + REMINDER_COOLDOWN_MS), Infinity);
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = window.setTimeout(() => {
+      setReminderTimes((previous) => Object.fromEntries(
+        Object.entries(previous).filter(([, time]) => typeof time === 'number' && time + REMINDER_COOLDOWN_MS > Date.now())
+      ));
+    }, nextExpiry - now);
+    return () => window.clearTimeout(timer);
+  }, [reminderTimes]);
+
+  const clearReminderTime = (orgId: string) => {
+    setReminderTimes((previous) => {
+      const next = { ...previous };
+      delete next[orgId];
+      return next;
+    });
+  };
 
   // ── Change log data ────────────────────────────────────────────────────
 
@@ -520,7 +570,8 @@ const TrustedOrganizations: React.FunctionComponent = () => {
 
   const openDetails = (org: Connection) => {
     setSelectedOrg(org);
-    const sel = generateSelectedGroupsForOrg(org.orgId);
+    const savedGroups = getOwnSharedGroups(org.orgId);
+    const sel = savedGroups ? new Set(savedGroups) : generateSelectedGroupsForOrg(org.orgId);
     setSelectedGroups(sel);
     setOriginalSelectedGroups(new Set(sel));
     setSharedGroupSearch('');
@@ -570,6 +621,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
     setWizardForeignGroups(generateForeignGroupsForOrg(req.orgId));
     setWizardForeignGroupsExpanded(false);
     setAcceptChoice(null);
+    setTrustRejectionReason('');
     setVerifyEmail('');
     setPendingWizardComplete(false);
     setOpenKebabKey(null);
@@ -691,18 +743,18 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                           : 'none',
                       }}
                     >
-                      <DrawerHead>
+                      <DrawerHead style={{ paddingBottom: 0 }}>
                         <div>
                           <Title headingLevel="h2" size="lg">{selectedOrg?.organizationName ?? 'Organization'}</Title>
-                          <div style={{ marginTop: 16, color: 'var(--pf-v6-global--Color--100)' }}>
-                            User groups shared between your organization and {selectedOrg?.organizationName}
-                          </div>
+                          <p style={{ marginTop: 16 }}>
+                            Sharing groups does not grant workspace access. Each organization grants access to its own workspaces separately.
+                          </p>
                         </div>
                         <DrawerActions>
                           <DrawerCloseButton onClick={closeDetails} />
                         </DrawerActions>
                       </DrawerHead>
-                      <DrawerContentBody style={{ flex: '1 1 auto', overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
+                      <DrawerContentBody className={detailsTabKey === 1 && foreignGroups.length === 0 ? 'trusted-org-empty-drawer' : undefined} style={{ flex: '1 1 auto', overflow: 'auto', minHeight: 0, paddingTop: 0 }}>
                         <Tabs activeKey={detailsTabKey} onSelect={(_e, key) => setDetailsTabKey(key)} isSubtab usePageInsets>
                           <Tab eventKey={0} title={<TabTitleText>Shared with {selectedOrg?.organizationName}</TabTitleText>}>
                             <div style={{ padding: '16px 16px 0' }}>
@@ -787,16 +839,11 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                                   )}
                                 </Tbody>
                               </Table>
-                              {isDirty && (
-                                <div style={{ position: 'sticky', bottom: 0, padding: '16px', background: 'var(--pf-v6-global--BackgroundColor--100)', boxShadow: '0 -1px 0 var(--pf-v6-global--BorderColor--100)', display: 'flex', gap: '8px' }}>
-                                  <Button variant="primary" onClick={onSaveGroups}>Save changes</Button>
-                                  <Button variant="link" onClick={onCancelGroups}>Cancel</Button>
-                                </div>
-                              )}
                             </div>
                           </Tab>
                           <Tab eventKey={1} title={<TabTitleText>{selectedOrg?.organizationName} shared with you</TabTitleText>}>
-                            <div style={{ padding: '16px 16px 0' }}>
+                            <div className={foreignGroups.length === 0 ? 'trusted-org-empty-drawer-content' : undefined} style={{ padding: '16px 16px 0' }}>
+                              {foreignGroups.length > 0 && <>
                               <Toolbar>
                                 <ToolbarContent>
                                   <ToolbarItem style={{ flex: 1 }}>
@@ -809,7 +856,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                                     />
                                   </ToolbarItem>
                                   <ToolbarItem>
-                                    <Button variant="secondary" style={{ whiteSpace: 'nowrap' }}>Grant workspace access</Button>
+                                    <Button variant="secondary" onClick={() => navigate('/workspaces')} style={{ whiteSpace: 'nowrap' }}>Grant workspace access</Button>
                                   </ToolbarItem>
                                 </ToolbarContent>
                               </Toolbar>
@@ -831,17 +878,29 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                                   ))}
                                   {foreignGroupsFiltered.length === 0 && (
                                     <Tr>
-                                      <Td colSpan={2} style={{ textAlign: 'center', padding: 24, color: 'var(--pf-v6-global--Color--200)' }}>
-                                        No groups match your search.
+                                      <Td colSpan={2}>
+                                        <div style={{ textAlign: 'center', padding: 24 }}>No groups match your search.</div>
                                       </Td>
                                     </Tr>
                                   )}
                                 </Tbody>
                               </Table>
+                              </>}
+                              {foreignGroups.length === 0 && (
+                                <EmptyState variant={EmptyStateVariant.sm} headingLevel="h3" icon={CubesIcon} titleText="No shared user groups">
+                                  <EmptyStateBody>{selectedOrg?.organizationName} has not shared any user groups with your organization.</EmptyStateBody>
+                                </EmptyState>
+                              )}
                             </div>
                           </Tab>
                         </Tabs>
                       </DrawerContentBody>
+                      {detailsTabKey === 0 && (
+                        <div style={{ flexShrink: 0, padding: '16px', display: 'flex', gap: '8px' }}>
+                          <Button variant="primary" onClick={onSaveGroups} isDisabled={!isDirty}>Save changes</Button>
+                          <Button variant="link" onClick={onCancelGroups} isDisabled={!isDirty}>Cancel</Button>
+                        </div>
+                      )}
                     </DrawerPanelContent>
                   }
                 >
@@ -1170,7 +1229,15 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                               popperProps={{ position: 'right' }}
                             >
                               <DropdownList>
-                                <DropdownItem onClick={() => {
+                                <DropdownItem
+                                  isAriaDisabled={Date.now() < (reminderTimes[row.orgId] || 0) + REMINDER_COOLDOWN_MS}
+                                  tooltipProps={Date.now() < (reminderTimes[row.orgId] || 0) + REMINDER_COOLDOWN_MS
+                                    ? { content: 'Reminder is limited to once per 24 hours.' }
+                                    : undefined}
+                                  onClick={() => {
+                                  const now = Date.now();
+                                  if (now < (reminderTimes[row.orgId] || 0) + REMINDER_COOLDOWN_MS) return;
+                                  setReminderTimes((previous) => ({ ...previous, [row.orgId]: now }));
                                   setOpenKebabKey(null);
                                   addToast(`A reminder has been sent to ${row.organizationName}.`);
                                 }}>
@@ -1178,13 +1245,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                                 </DropdownItem>
                                 <DropdownItem onClick={() => {
                                   setOpenKebabKey(null);
-                                  setPendingData((prev) => prev.filter((p) => !(p.orgId === row.orgId && p.direction === 'Outgoing')));
-                                  addChangeLogEntry('Request cancelled', `Trust request to ${row.organizationName} (${row.orgId}) cancelled`, 'admin@myorg.com');
-                                  addToast(
-                                    `The outgoing request to ${row.organizationName} has been cancelled.`,
-                                    undefined,
-                                    'info'
-                                  );
+                                  setRequestToCancel(row);
                                 }}>
                                   Cancel request
                                 </DropdownItem>
@@ -1323,6 +1384,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                     status: 'Connected',
                     connectedDate: new Date().toISOString().slice(0, 10),
                   }]);
+                  setOwnSharedGroups(pendingWizardRequest.orgId, Array.from(wizardSelectedGroups));
                   const sharedNames = allOrgGroups.filter((g) => wizardSelectedGroups.has(g.id)).map((g) => g.name);
                   const sharedSuffix = sharedNames.length > 0 ? ` \u2014 shared "${sharedNames.join('", "')}"` : ' \u2014 no groups shared at acceptance';
                   addChangeLogEntry('Connection established', `Trust with ${pendingWizardRequest.organizationName} (${pendingWizardRequest.orgId}) accepted${sharedSuffix}`, 'admin@myorg.com');
@@ -1414,6 +1476,16 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                         label={`I DO NOT accept this request to become a trusted org to ${pendingWizardRequest.organizationName}`}
                         style={{ marginTop: 0 }}
                       />
+                      {acceptChoice === 'reject' && (
+                        <div style={{ marginTop: 8, marginLeft: 24, maxWidth: 560 }}>
+                          <TextArea
+                            aria-label="Rejection reason"
+                            placeholder="Optional rejection reason"
+                            value={trustRejectionReason}
+                            onChange={(_event, value) => setTrustRejectionReason(value)}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div style={{ marginTop: 24 }}>
@@ -1571,7 +1643,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                     </EmptyStateBody>
                     <EmptyStateFooter>
                       <EmptyStateActions>
-                        <Button variant="primary" component="a" href="/workspaces">
+                        <Button variant="primary" onClick={() => navigate('/workspaces')}>
                           Grant workspace access
                         </Button>
                       </EmptyStateActions>
@@ -1701,6 +1773,16 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                       label="I DO NOT approve this access request"
                       style={{ marginTop: 0 }}
                     />
+                    {accessReviewAcceptChoice === 'deny' && (
+                      <div style={{ marginTop: 8, marginLeft: 24, maxWidth: 560 }}>
+                        <TextArea
+                          aria-label="Rejection reason"
+                          placeholder="Optional rejection reason"
+                          value={accessReviewRejectionReason}
+                          onChange={(_event, value) => setAccessReviewRejectionReason(value)}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div style={{ marginTop: 24 }}>
@@ -1804,6 +1886,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
             onClose={() => setIsEstablishModalOpen(false)}
             onSave={() => {
               const trimmedId = establishOrgId.trim();
+              clearReminderTime(trimmedId);
               const existingConn = connectionsData.find((c) => c.orgId === trimmedId);
               const orgName = existingConn ? existingConn.organizationName : (trimmedId === '547289' ? 'Beta Corp' : `Org ${establishOrgId}`);
               if (existingConn && (existingConn.status === 'Revoked' || existingConn.status === 'Rejected')) {
@@ -1859,7 +1942,14 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                   <HelperText>
                     {establishOrgIdInvalid ? (
                       <HelperTextItem variant="error">
-                        This organization already has an existing connection or pending request.
+                        This organization already has an{' '}
+                        <a href="?tab=connections" onClick={(event) => { event.preventDefault(); setIsEstablishModalOpen(false); setActiveTabKey(0); }}>
+                          existing connection
+                        </a>{' '}
+                        or{' '}
+                        <a href="?tab=pending-requests" onClick={(event) => { event.preventDefault(); setIsEstablishModalOpen(false); setActiveTabKey(1); }}>
+                          pending request
+                        </a>.
                       </HelperTextItem>
                     ) : (
                       <HelperTextItem>
@@ -2007,6 +2097,30 @@ const TrustedOrganizations: React.FunctionComponent = () => {
         </Modal>
       )}
 
+      {requestToCancel && (
+        <Modal
+          isOpen
+          onClose={() => setRequestToCancel(null)}
+          variant="small"
+          aria-label="Cancel trusted organization request confirmation"
+        >
+          <ModalHeader className="cancel-request-modal-header" title={`Cancel the trusted organization request to ${requestToCancel.organizationName}?`} />
+          <ModalBody>
+            This cancellation cannot be undone. Once canceled, {requestToCancel.organizationName} will no longer be able to review the request. You can send a new request if you want to establish a connection later.
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="danger" onClick={() => {
+              setPendingData((prev) => prev.filter((p) => !(p.orgId === requestToCancel.orgId && p.direction === 'Outgoing')));
+              clearReminderTime(requestToCancel.orgId);
+              addChangeLogEntry('Request cancelled', `Trust request to ${requestToCancel.organizationName} (${requestToCancel.orgId}) cancelled`, 'admin@myorg.com');
+              addToast(`The outgoing request to ${requestToCancel.organizationName} has been cancelled.`, undefined, 'info');
+              setRequestToCancel(null);
+            }}>Cancel request</Button>
+            <Button variant="link" onClick={() => setRequestToCancel(null)}>Keep request</Button>
+          </ModalFooter>
+        </Modal>
+      )}
+
       {/* ────────────────── Revoke connection modal ────────────────── */}
       <Modal
         isOpen={isRevokeModalOpen}
@@ -2024,16 +2138,20 @@ const TrustedOrganizations: React.FunctionComponent = () => {
         />
         <ModalBody>
           <p>
-            This ends the trust connection. All access between the two organizations is removed, in both directions. This cannot be undone — trust would need to be re-established from scratch.
+            This ends the trust connection and removes cross-organization access that depends on it in both directions. Other independent access may remain. This cannot be undone; the trust must be re-established to connect again.
           </p>
           {revokeTargetOrg && (() => {
-            const yourSharedGroups = allOrgGroups.filter((g) => generateSelectedGroupsForOrg(revokeTargetOrg.orgId).has(g.id));
+            const savedGroups = getOwnSharedGroups(revokeTargetOrg.orgId);
+            const sharedIds = savedGroups ? new Set(savedGroups) : generateSelectedGroupsForOrg(revokeTargetOrg.orgId);
+            const yourSharedGroups = allOrgGroups.filter((g) => sharedIds.has(g.id));
             const theirSharedGroups = generateForeignGroupsForOrg(revokeTargetOrg.orgId);
-            const affectedWorkspaces = [
-              { name: 'Production', roles: 2 },
-              { name: 'Staging', roles: 1 },
-              ...(parseInt(revokeTargetOrg.orgId) % 2 === 0 ? [{ name: 'Development', roles: 3 }] : []),
-            ];
+            const partnerWorkspaceExamples: Record<string, string[]> = {
+              '300123': ['Production', 'QA Environment'],
+              '100001': ['Staging', 'CI/CD Pipeline', 'Sandbox'],
+              '800321': ['Development', 'Demo'],
+            };
+            const ourWorkspaceImpact = exampleRevokeImpact(['Production', 'Sandbox'], theirSharedGroups);
+            const partnerWorkspaceImpact = exampleRevokeImpact(partnerWorkspaceExamples[revokeTargetOrg.orgId] || [], yourSharedGroups);
             return (
               <div style={{ marginTop: 16 }}>
                 <ExpandableSection toggleText={`User groups you shared with ${revokeTargetOrg.organizationName} (${yourSharedGroups.length})`} isIndented>
@@ -2064,16 +2182,13 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                     <p style={{ color: 'var(--pf-v6-global--Color--200)' }}>No groups shared.</p>
                   )}
                 </ExpandableSection>
-                <ExpandableSection toggleText={`Affected workspaces (${affectedWorkspaces.length})`} isIndented>
-                  <Table aria-label="Affected workspaces" variant="compact" borders={false}>
-                    <Thead><Tr><Th>Workspace</Th><Th>Role bindings removed</Th></Tr></Thead>
-                    <Tbody>
-                      {affectedWorkspaces.map((ws) => (
-                        <Tr key={ws.name}><Td>{ws.name}</Td><Td>{ws.roles}</Td></Tr>
-                      ))}
-                    </Tbody>
-                  </Table>
-                </ExpandableSection>
+                <p style={{ margin: '16px 0 8px' }}>Workspace names shown are examples for review.</p>
+                <RevokeImpactSection key={`${revokeTargetOrg.orgId}-ours`}
+                  title={`Your workspaces accessible by ${revokeTargetOrg.organizationName}'s groups`}
+                  rows={ourWorkspaceImpact} paginationId="revoke-our-workspaces" />
+                <RevokeImpactSection key={`${revokeTargetOrg.orgId}-theirs`}
+                  title={`${revokeTargetOrg.organizationName} workspaces accessible by your groups`}
+                  rows={partnerWorkspaceImpact} paginationId="revoke-partner-workspaces" />
               </div>
             );
           })()}
@@ -2099,6 +2214,7 @@ const TrustedOrganizations: React.FunctionComponent = () => {
                 setConnectionsData((prev) => prev.map((row) =>
                   row.orgId === revokeTargetOrg.orgId ? { ...row, status: 'Revoked' as const } : row
                 ));
+                setOwnSharedGroups(revokeTargetOrg.orgId, []);
                 addChangeLogEntry('Connection revoked', `Trust with ${revokeTargetOrg.organizationName} (${revokeTargetOrg.orgId}) revoked`, 'admin@myorg.com');
                 addToast(
                   `The connection with ${revokeTargetOrg.organizationName} has been revoked.`,

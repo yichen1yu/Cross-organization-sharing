@@ -593,6 +593,8 @@ const UsersAndGroups: React.FunctionComponent = () => {
 
               <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
                 <Pagination
+                  variant="bottom"
+                  widgetId="users-bottom-pagination"
                   itemCount={sortedUsers.length}
                   perPage={perPage}
                   page={page}
@@ -944,6 +946,17 @@ const UsersAndGroups: React.FunctionComponent = () => {
                         ))}
                       </Tbody>
                     </Table>
+                    <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+                      <Pagination
+                        variant="bottom"
+                        widgetId="user-groups-bottom-pagination"
+                        itemCount={sortedGroups.length}
+                        perPage={perPageG}
+                        page={pageG}
+                        onSetPage={(_, p) => setPageG(p)}
+                        onPerPageSelect={(_, n) => { setPerPageG(n); setPageG(1); }}
+                      />
+                    </div>
                   </PageSection>
                 </DrawerContentBody>
               </DrawerContent>

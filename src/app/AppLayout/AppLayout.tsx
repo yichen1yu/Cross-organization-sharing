@@ -88,6 +88,7 @@ import {
   ToolbarContent,
   ToolbarGroup,
   ToolbarItem,
+  TextArea,
   TextInput,
   TimePicker,
   Tooltip,
@@ -235,6 +236,7 @@ const AppLayout: React.FunctionComponent<IAppLayout> = ({ children }) => {
   const [isReviewAccessWizardOpen, setIsReviewAccessWizardOpen] = React.useState(false);
   const [isAccessRequestHandled, setIsAccessRequestHandled] = React.useState(false);
   const [reviewAccessAcceptChoice, setReviewAccessAcceptChoice] = React.useState<'approve' | 'deny' | null>(null);
+  const [reviewAccessRejectionReason, setReviewAccessRejectionReason] = React.useState('');
   const [reviewAccessVerifyEmail, setReviewAccessVerifyEmail] = React.useState('');
   const [reviewAccessSelectedWorkspaces, setReviewAccessSelectedWorkspaces] = React.useState<Set<string>>(new Set());
   const [reviewAccessUserGroupsExpanded, setReviewAccessUserGroupsExpanded] = React.useState(false);
@@ -260,6 +262,7 @@ const AppLayout: React.FunctionComponent<IAppLayout> = ({ children }) => {
 
   const openReviewAccessWizard = () => {
     setReviewAccessAcceptChoice(null);
+    setReviewAccessRejectionReason('');
     setReviewAccessVerifyEmail('');
     setReviewAccessSelectedWorkspaces(new Set());
     setReviewAccessUserGroupsExpanded(false);
@@ -5222,6 +5225,16 @@ const AppLayout: React.FunctionComponent<IAppLayout> = ({ children }) => {
                     label="I DO NOT approve this access request"
                     style={{ marginTop: 0 }}
                   />
+                  {reviewAccessAcceptChoice === 'deny' && (
+                    <div style={{ marginTop: 8, marginLeft: 24, maxWidth: 560 }}>
+                      <TextArea
+                        aria-label="Rejection reason"
+                        placeholder="Optional rejection reason"
+                        value={reviewAccessRejectionReason}
+                        onChange={(_event, value) => setReviewAccessRejectionReason(value)}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
               <div style={{ marginTop: 24 }}>
